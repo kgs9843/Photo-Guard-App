@@ -1,83 +1,137 @@
-import { StatusBar } from 'expo-status-bar';
-import * as Camera from 'expo-camera';
-import * as MediaLibrary from 'expo-media-library';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import NetInfo from "@react-native-community/netinfo";
+import { WifiOff } from "lucide-react-native";
+import { StatusBar } from "expo-status-bar";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
+  Alert,
   BackHandler,
   Linking,
   Platform,
   StyleSheet,
   Text,
+  ToastAndroid,
   TouchableOpacity,
   View,
-} from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { WebView } from 'react-native-webview';
-import type { WebViewNavigation } from 'react-native-webview';
+} from "react-native";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { WebView } from "react-native-webview";
+import type { WebViewNavigation } from "react-native-webview";
 
-type AppError =
-  | { kind: 'webview'; message: string; code?: number }
-  | { kind: 'permissions'; message: string };
+const APP_URL = "https://photo-guard.netlify.app/";
 
-const APP_URL = 'https://photo-guard.netlify.app/';
+const isLikelyNetworkErrorText = (text: string) => {
+  const t = text.toLowerCase();
+  return (
+    t.includes("net::") ||
+    t.includes("network") ||
+    t.includes("internet") ||
+    t.includes("offline") ||
+    t.includes("failed to connect") ||
+    t.includes("connection") ||
+    t.includes("timed out") ||
+    t.includes("timeout") ||
+    t.includes("unreachable") ||
+    t.includes("name not resolved") ||
+    t.includes("dns")
+  );
+};
+
+const showToast = (message: string) => {
+  try {
+    if (Platform.OS === "android") {
+      ToastAndroid.show(message, ToastAndroid.SHORT);
+      return;
+    }
+
+    Alert.alert("", message);
+  } catch {
+    // ignore
+  }
+};
 
 export default function App() {
   const webViewRef = useRef<WebView>(null);
   const [canGoBack, setCanGoBack] = useState(false);
-  const [error, setError] = useState<AppError | null>(null);
-  const [, requestCameraPermission] = Camera.useCameraPermissions();
+  const [isOnline, setIsOnline] = useState(true);
+  const [showOfflineUi, setShowOfflineUi] = useState(false);
+  const [forceOfflineUi, setForceOfflineUi] = useState(false);
 
-  const externalSchemes = useMemo(() => ['mailto:', 'tel:', 'sms:', 'intent:', 'market:'], []);
+  const externalSchemes = useMemo(
+    () => ["mailto:", "tel:", "sms:", "intent:", "market:"],
+    [],
+  );
 
-  const requestRequiredPermissions = useCallback(async () => {
-    if (Platform.OS === 'web') return;
+  useEffect(() => {
+    let mounted = true;
 
-    try {
-      const cameraRes = await requestCameraPermission();
-      const mediaRes = await MediaLibrary.requestPermissionsAsync(false, ['photo', 'video']);
-
-      const allGranted =
-        cameraRes.status === 'granted' && mediaRes.status === 'granted';
-
-      if (!allGranted) {
-        setError({
-          kind: 'permissions',
-          message:
-            '카메라/마이크/사진 권한이 거부되어 일부 기능(촬영/업로드)이 동작하지 않을 수 있어요. 설정에서 권한을 허용해주세요.',
-        });
+    const applyState = (online: boolean) => {
+      if (!mounted) return;
+      setIsOnline(online);
+      if (!online) {
+        setShowOfflineUi(true);
+        return;
       }
-    } catch (e) {
-      const message = e instanceof Error ? e.message : '알 수 없는 오류';
-      setError({
-        kind: 'permissions',
-        message: `권한 요청 중 오류가 발생했어요: ${message}`,
-      });
-    }
-  }, []);
 
-  useEffect(() => {
-    void requestRequiredPermissions();
-  }, [requestRequiredPermissions]);
+      if (!forceOfflineUi) {
+        setShowOfflineUi(false);
+      }
+    };
 
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!canGoBack) return false;
+    void (async () => {
       try {
-        webViewRef.current?.goBack();
-        return true;
+        const state = await NetInfo.fetch();
+        applyState(
+          Boolean(state.isConnected) && state.isInternetReachable !== false,
+        );
       } catch {
-        return false;
+        applyState(true);
+      }
+    })();
+
+    const unsubscribe = NetInfo.addEventListener((state) => {
+      try {
+        applyState(
+          Boolean(state.isConnected) && state.isInternetReachable !== false,
+        );
+      } catch {
+        // ignore
       }
     });
 
-    return () => subscription.remove();
-  }, [canGoBack]);
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [forceOfflineUi]);
 
-  const handleReload = useCallback(() => {
-    setError(null);
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        if (showOfflineUi) return false;
+        if (!canGoBack) return false;
+        try {
+          webViewRef.current?.goBack();
+          return true;
+        } catch {
+          return false;
+        }
+      },
+    );
+
+    return () => subscription.remove();
+  }, [canGoBack, showOfflineUi]);
+
+  const handleReloadWebView = useCallback(() => {
     try {
       webViewRef.current?.reload();
     } catch {
@@ -85,13 +139,35 @@ export default function App() {
     }
   }, []);
 
-  const handleNavigationStateChange = useCallback((navState: WebViewNavigation) => {
-    setCanGoBack(Boolean(navState.canGoBack));
-  }, []);
+  const handleRetry = useCallback(async () => {
+    try {
+      const state = await NetInfo.fetch();
+      const online =
+        Boolean(state.isConnected) && state.isInternetReachable !== false;
+
+      if (!online) {
+        showToast("아직 인터넷에 연결되지 않았어요.");
+        return;
+      }
+
+      setForceOfflineUi(false);
+      setShowOfflineUi(false);
+      handleReloadWebView();
+    } catch {
+      showToast("연결 상태를 확인하지 못했어요. 잠시 후 다시 시도해주세요.");
+    }
+  }, [handleReloadWebView]);
+
+  const handleNavigationStateChange = useCallback(
+    (navState: WebViewNavigation) => {
+      setCanGoBack(Boolean(navState.canGoBack));
+    },
+    [],
+  );
 
   const handleShouldStartLoadWithRequest = useCallback(
     (request: { url: string }) => {
-      const url = request.url ?? '';
+      const url = request.url ?? "";
 
       if (externalSchemes.some((s) => url.startsWith(s))) {
         try {
@@ -102,7 +178,11 @@ export default function App() {
         return false;
       }
 
-      if (url.startsWith('http://') || url.startsWith('https://') || url === 'about:blank') {
+      if (
+        url.startsWith("http://") ||
+        url.startsWith("https://") ||
+        url === "about:blank"
+      ) {
         return true;
       }
 
@@ -119,94 +199,95 @@ export default function App() {
   const renderLoading = useCallback(() => {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" />
+        <ActivityIndicator size="large" color="#0050CB" />
         <Text style={styles.loadingText}>로딩 중…</Text>
       </View>
     );
   }, []);
 
-  const renderError = useCallback(
-    (_errorDomain: string | undefined, errorCode: number, errorDesc: string) => {
-      setError({ kind: 'webview', message: errorDesc, code: errorCode });
-      return (
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorTitle}>페이지를 불러오지 못했어요</Text>
-          <Text style={styles.errorMessage}>{errorDesc}</Text>
-          <TouchableOpacity accessibilityRole="button" onPress={handleReload} style={styles.button}>
-            <Text style={styles.buttonText}>다시 시도</Text>
-          </TouchableOpacity>
-        </View>
-      );
-    },
-    [handleReload],
-  );
-
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-        <StatusBar style="auto" />
+      <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
+        <StatusBar style="dark" />
 
-        <WebView
-          ref={webViewRef}
-          source={{ uri: APP_URL }}
-          style={styles.webview}
-          startInLoadingState
-          renderLoading={renderLoading}
-          renderError={renderError}
-          onNavigationStateChange={handleNavigationStateChange}
-          onError={(syntheticEvent) => {
-            try {
-              const { nativeEvent } = syntheticEvent;
-              setError({ kind: 'webview', message: nativeEvent.description, code: nativeEvent.code });
-            } catch {
-              setError({ kind: 'webview', message: 'WebView 오류가 발생했어요.' });
-            }
-          }}
-          onHttpError={(syntheticEvent) => {
-            try {
-              const { nativeEvent } = syntheticEvent;
-              setError({
-                kind: 'webview',
-                message: `HTTP ${nativeEvent.statusCode} 응답으로 페이지를 불러오지 못했어요.`,
-                code: nativeEvent.statusCode,
-              });
-            } catch {
-              setError({ kind: 'webview', message: 'HTTP 오류가 발생했어요.' });
-            }
-          }}
-          onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
-          allowsInlineMediaPlayback
-          mediaPlaybackRequiresUserAction={false}
-        />
-
-        {error ? (
-          <View pointerEvents="box-none" style={styles.overlay}>
-            <View style={styles.overlayCard}>
-              <Text style={styles.overlayTitle}>
-                {error.kind === 'permissions' ? '권한 필요' : '연결 오류'}
-              </Text>
-              <Text style={styles.overlayBody}>{error.message}</Text>
-              <View style={styles.overlayActions}>
-                {error.kind === 'webview' ? (
-                  <TouchableOpacity
-                    accessibilityRole="button"
-                    onPress={handleReload}
-                    style={styles.button}
-                  >
-                    <Text style={styles.buttonText}>새로고침</Text>
-                  </TouchableOpacity>
-                ) : null}
-                <TouchableOpacity
-                  accessibilityRole="button"
-                  onPress={() => setError(null)}
-                  style={[styles.button, styles.buttonSecondary]}
-                >
-                  <Text style={[styles.buttonText, styles.buttonTextSecondary]}>닫기</Text>
-                </TouchableOpacity>
+        {showOfflineUi ? (
+          <View style={styles.offlineRoot}>
+            <View style={styles.offlineContent}>
+              <View style={styles.illustrationOuter}>
+                <View style={styles.illustrationInner}>
+                  <WifiOff size={56} color="#727687" strokeWidth={2} />
+                </View>
+                <View style={styles.badge}>
+                  <Text style={styles.badgeIcon}>!</Text>
+                </View>
               </View>
+
+              <View style={styles.copy}>
+                <Text style={styles.title}>인터넷 연결을 확인해주세요</Text>
+                <Text style={styles.body}>
+                  네트워크 연결이 원활하지 않아{"\n"}정보를 불러올 수 없습니다.
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="다시 시도하기"
+                onPress={() => void handleRetry()}
+                style={styles.primaryButton}
+                activeOpacity={0.9}
+              >
+                <Text style={styles.primaryButtonText}>다시 시도하기</Text>
+              </TouchableOpacity>
             </View>
           </View>
-        ) : null}
+        ) : (
+          <WebView
+            ref={webViewRef}
+            source={{ uri: APP_URL }}
+            style={styles.webview}
+            startInLoadingState
+            renderLoading={renderLoading}
+            onNavigationStateChange={handleNavigationStateChange}
+            onError={(syntheticEvent) => {
+              try {
+                const { nativeEvent } = syntheticEvent;
+                const desc = nativeEvent.description ?? "";
+                if (isLikelyNetworkErrorText(desc)) {
+                  setForceOfflineUi(true);
+                  setShowOfflineUi(true);
+                }
+              } catch {
+                // ignore
+              }
+            }}
+            onHttpError={(syntheticEvent) => {
+              try {
+                const { nativeEvent } = syntheticEvent;
+                if (nativeEvent.statusCode >= 500) {
+                  setForceOfflineUi(true);
+                  setShowOfflineUi(true);
+                }
+              } catch {
+                // ignore
+              }
+            }}
+            onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
+            allowsInlineMediaPlayback
+            mediaPlaybackRequiresUserAction={false}
+            {...(Platform.OS === "android"
+              ? {
+                  onRenderProcessGone: () => {
+                    try {
+                      setForceOfflineUi(true);
+                      setShowOfflineUi(true);
+                    } catch {
+                      // ignore
+                    }
+                  },
+                }
+              : {})}
+          />
+        )}
       </SafeAreaView>
     </SafeAreaProvider>
   );
@@ -215,94 +296,119 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: "#F7F9FC",
   },
   webview: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: "#F7F9FC",
   },
   loadingContainer: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#ffffff',
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F7F9FC",
   },
   loadingText: {
     marginTop: 12,
     fontSize: 14,
-    color: '#111827',
+    color: "#191C1E",
+    fontWeight: "500",
   },
-  errorContainer: {
+  offlineRoot: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-    backgroundColor: '#ffffff',
+    backgroundColor: "#F7F9FC",
   },
-  errorTitle: {
+  offlineContent: {
+    flex: 1,
+    paddingHorizontal: 24,
+    paddingBottom: 48,
+    alignItems: "center",
+    justifyContent: "center",
+    maxWidth: 520,
+    width: "100%",
+    alignSelf: "center",
+  },
+  illustrationOuter: {
+    width: 160,
+    height: 160,
+    marginBottom: 40,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  illustrationInner: {
+    width: 112,
+    height: 112,
+    borderRadius: 999,
+    backgroundColor: "#E0E3E6",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000",
+    shadowOpacity: 0.06,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  badge: {
+    position: "absolute",
+    right: 18,
+    bottom: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 999,
+    backgroundColor: "#CC4204",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 4,
+    borderColor: "#F7F9FC",
+  },
+  badgeIcon: {
+    color: "#FFF6F4",
     fontSize: 18,
-    fontWeight: '700',
-    marginBottom: 8,
-    color: '#111827',
+    fontWeight: "800",
   },
-  errorMessage: {
-    fontSize: 14,
-    color: '#374151',
-    textAlign: 'center',
-    marginBottom: 16,
+  copy: {
+    width: "100%",
+    alignItems: "center",
+    marginBottom: 48,
   },
-  overlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    padding: 16,
-  },
-  overlayCard: {
-    width: '100%',
-    borderRadius: 16,
-    padding: 16,
-    backgroundColor: 'rgba(255,255,255,0.98)',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  overlayTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#111827',
-    marginBottom: 6,
-  },
-  overlayBody: {
-    fontSize: 13,
-    color: '#374151',
-    lineHeight: 18,
+  title: {
+    fontSize: 24,
+    fontWeight: "800",
+    color: "#191C1E",
+    textAlign: "center",
     marginBottom: 12,
+    letterSpacing: -0.2,
   },
-  overlayActions: {
-    flexDirection: 'row',
-    gap: 10,
-    justifyContent: 'flex-end',
+  body: {
+    fontSize: 16,
+    lineHeight: 26,
+    color: "#424656",
+    textAlign: "center",
   },
-  button: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: '#111827',
+  primaryButton: {
+    width: "100%",
+    borderRadius: 24,
+    paddingVertical: 16,
+    paddingHorizontal: 24,
+    backgroundColor: "#0066FF",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#0050CB",
+    shadowOpacity: 0.28,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
   },
-  buttonSecondary: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
+  primaryButtonIcon: {
+    color: "#FFFFFF",
+    fontSize: 18,
+    fontWeight: "800",
+    marginRight: 10,
   },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  buttonTextSecondary: {
-    color: '#111827',
+  primaryButtonText: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "800",
   },
 });

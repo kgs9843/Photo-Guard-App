@@ -7,29 +7,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "newArchEnabled": false,
-    "plugins": [
-      [
-        "expo-camera",
-        {
-          "cameraPermission": "PhotoGuard에서 카메라 접근이 필요합니다.",
-          "microphonePermission": "PhotoGuard에서 마이크 접근이 필요합니다.",
-          "recordAudioAndroid": false
-        }
-      ],
-      [
-        "expo-media-library",
-        {
-          "photosPermission": "PhotoGuard에서 사진/동영상 접근이 필요합니다.",
-          "savePhotosPermission": "PhotoGuard에서 사진을 저장하려면 권한이 필요합니다.",
-          "isAccessMediaLocationEnabled": false,
-          "granularPermissions": [
-            "photo",
-            "video"
-          ]
-        }
-      ]
-    ],
+    "newArchEnabled": true,
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
@@ -45,19 +23,8 @@
       },
       "package": "com.rlarl.photoguard",
       "versionCode": 1,
-      "blockedPermissions": [
-        "android.permission.RECORD_AUDIO"
-      ],
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false,
-      "permissions": [
-        "android.permission.CAMERA",
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
-        "android.permission.READ_MEDIA_IMAGES",
-        "android.permission.READ_MEDIA_VIDEO"
-      ]
+      "predictiveBackGestureEnabled": false
     },
     "web": {
       "favicon": "./assets/favicon.png"

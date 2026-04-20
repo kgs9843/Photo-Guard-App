@@ -1,43 +1,3 @@
-**# PhotoGuard (Android WebView App)**
-
-`https://photo-guard.netlify.app/`[를](https://photo-guard.netlify.app/`를) 앱에서 **WebView로 표시**하는 Expo(React Native) 프로젝트입니다.
-
-**## 요구사항**
-
-- Node.js (권장: LTS)
-
-- Android Studio + Android SDK (로컬 네이티브 실행 시)
-
-- Expo Go (빠른 테스트용)
-
-- EAS CLI (클라우드 빌드/배포)
-
-**## 실행 (개발)**
-
-**### Expo Go로 실행**
-
-```bash
-
-npm install
-
-npx expo start
-
-```
-
-**### Android 네이티브로 실행 (권장: 권한/플러그인까지 검증)**
-
-> Windows에서 경로가 너무 길면 빌드가 실패할 수 있어요. 가능하면 프로젝트 경로를 짧게(예: `C:\dev\PhotoGuard`) 두는 것을 권장합니다.
-
-```bash
-
-npx expo prebuild --platform android --clean
-
-npx expo run:android
-
-```
-
-**## 권한**
-
 앱은 다음 권한을 요청할 수 있습니다.
 
 - 카메라: `expo-camera`
@@ -82,8 +42,7 @@ npx eas-cli@latest build:list --platform android --limit 10
 
 - 대시보드:
 
-- `https://expo.dev/accounts/kgs9843/projects/PhotoGuard`  
-
+- `https://expo.dev/accounts/kgs9843/projects/PhotoGuard`
 
 **## 설정 파일**
 
