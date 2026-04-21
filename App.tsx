@@ -1,5 +1,8 @@
 import NetInfo from "@react-native-community/netinfo";
 import { WifiOff } from "lucide-react-native";
+import { File, Paths } from "expo-file-system";
+import * as MediaLibrary from "expo-media-library";
+import * as Sharing from "expo-sharing";
 import { StatusBar } from "expo-status-bar";
 import React, {
   useCallback,
@@ -22,9 +25,66 @@ import {
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
-import type { WebViewNavigation } from "react-native-webview";
+import type {
+  WebViewMessageEvent,
+  WebViewNavigation,
+} from "react-native-webview";
 
 const APP_URL = "https://photo-guard.netlify.app/";
+
+const RN_MESSAGE_SAVE_IMAGE = "PHOTO_GUARD_SAVE_IMAGE" as const;
+const RN_MESSAGE_SHARE = "PHOTO_GUARD_SHARE" as const;
+
+type PhotoGuardBridgeSave = {
+  type: typeof RN_MESSAGE_SAVE_IMAGE;
+  base64: string;
+  filename: string;
+  mimeType?: string;
+};
+
+type PhotoGuardBridgeShare = {
+  type: typeof RN_MESSAGE_SHARE;
+  base64: string;
+  filename: string;
+  mimeType?: string;
+  title?: string;
+  text?: string;
+};
+
+type PhotoGuardBridgeMessage = PhotoGuardBridgeSave | PhotoGuardBridgeShare;
+
+const sanitizeFilename = (name: string) => {
+  const trimmed = name.trim().replace(/[\\/:*?"<>|]+/g, "_");
+  return trimmed.length > 0 ? trimmed : `photo-${Date.now()}.jpg`;
+};
+
+const guessExtensionFromMime = (mime: string | undefined) => {
+  const m = (mime ?? "").toLowerCase();
+  if (m.includes("png")) return "png";
+  if (m.includes("webp")) return "webp";
+  if (m.includes("jpeg") || m.includes("jpg")) return "jpg";
+  return "bin";
+};
+
+const ensureExtension = (filename: string, mime: string | undefined) => {
+  if (/\.[a-z0-9]{2,8}$/i.test(filename)) return filename;
+  const ext = guessExtensionFromMime(mime);
+  return `${filename}.${ext}`;
+};
+
+const writeBase64ToCacheFile = async (args: {
+  base64: string;
+  filename: string;
+  mimeType?: string;
+}) => {
+  const safeName = ensureExtension(
+    sanitizeFilename(args.filename),
+    args.mimeType,
+  );
+  const file = new File(Paths.cache, `photoguard-${Date.now()}-${safeName}`);
+  file.write(args.base64, { encoding: "base64" });
+  return file.uri;
+};
 
 const isLikelyNetworkErrorText = (text: string) => {
   const t = text.toLowerCase();
@@ -59,7 +119,6 @@ const showToast = (message: string) => {
 export default function App() {
   const webViewRef = useRef<WebView>(null);
   const [canGoBack, setCanGoBack] = useState(false);
-  const [isOnline, setIsOnline] = useState(true);
   const [showOfflineUi, setShowOfflineUi] = useState(false);
   const [forceOfflineUi, setForceOfflineUi] = useState(false);
 
@@ -73,7 +132,6 @@ export default function App() {
 
     const applyState = (online: boolean) => {
       if (!mounted) return;
-      setIsOnline(online);
       if (!online) {
         setShowOfflineUi(true);
         return;
@@ -196,6 +254,108 @@ export default function App() {
     [externalSchemes],
   );
 
+  const handlePhotoGuardBridgeMessage = useCallback(
+    async (payload: PhotoGuardBridgeMessage) => {
+      try {
+        if (payload.type === RN_MESSAGE_SAVE_IMAGE) {
+          const uri = await writeBase64ToCacheFile({
+            base64: payload.base64,
+            filename: payload.filename,
+            mimeType: payload.mimeType,
+          });
+
+          const perm = await MediaLibrary.requestPermissionsAsync(false, [
+            "photo",
+            "video",
+          ]);
+          if (perm.status !== "granted") {
+            showToast("사진 저장 권한이 필요해요.");
+            return;
+          }
+
+          await MediaLibrary.saveToLibraryAsync(uri);
+          showToast("사진을 저장했어요.");
+          return;
+        }
+
+        if (payload.type === RN_MESSAGE_SHARE) {
+          const uri = await writeBase64ToCacheFile({
+            base64: payload.base64,
+            filename: payload.filename,
+            mimeType: payload.mimeType,
+          });
+
+          const available = await Sharing.isAvailableAsync();
+          if (!available) {
+            showToast("이 기기에서 공유 기능을 사용할 수 없어요.");
+            return;
+          }
+
+          await Sharing.shareAsync(uri, {
+            mimeType: payload.mimeType || "image/jpeg",
+            dialogTitle: payload.title || payload.text || "공유",
+            UTI: payload.mimeType?.includes("png")
+              ? "public.png"
+              : "public.jpeg",
+          });
+          return;
+        }
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "unknown error";
+        showToast(`처리에 실패했어요: ${message}`);
+      }
+    },
+    [],
+  );
+
+  const handleWebViewMessage = useCallback(
+    (event: WebViewMessageEvent) => {
+      try {
+        const raw = event.nativeEvent.data;
+        if (!raw) return;
+
+        const parsed = JSON.parse(raw) as Partial<PhotoGuardBridgeMessage>;
+        if (parsed.type === RN_MESSAGE_SAVE_IMAGE) {
+          if (
+            typeof parsed.base64 !== "string" ||
+            typeof parsed.filename !== "string"
+          ) {
+            return;
+          }
+          void handlePhotoGuardBridgeMessage({
+            type: RN_MESSAGE_SAVE_IMAGE,
+            base64: parsed.base64,
+            filename: parsed.filename,
+            mimeType:
+              typeof parsed.mimeType === "string" ? parsed.mimeType : undefined,
+          });
+          return;
+        }
+
+        if (parsed.type === RN_MESSAGE_SHARE) {
+          if (
+            typeof parsed.base64 !== "string" ||
+            typeof parsed.filename !== "string"
+          ) {
+            return;
+          }
+          void handlePhotoGuardBridgeMessage({
+            type: RN_MESSAGE_SHARE,
+            base64: parsed.base64,
+            filename: parsed.filename,
+            mimeType:
+              typeof parsed.mimeType === "string" ? parsed.mimeType : undefined,
+            title: typeof parsed.title === "string" ? parsed.title : undefined,
+            text: typeof parsed.text === "string" ? parsed.text : undefined,
+          });
+        }
+      } catch {
+        // ignore non-JSON messages
+      }
+    },
+    [handlePhotoGuardBridgeMessage],
+  );
+
   const renderLoading = useCallback(() => {
     return (
       <View style={styles.loadingContainer}>
@@ -247,6 +407,7 @@ export default function App() {
             style={styles.webview}
             startInLoadingState
             renderLoading={renderLoading}
+            onMessage={handleWebViewMessage}
             onNavigationStateChange={handleNavigationStateChange}
             onError={(syntheticEvent) => {
               try {

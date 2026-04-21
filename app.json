@@ -8,6 +8,17 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
+    "plugins": [
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "PhotoGuard에서 사진/동영상 접근이 필요합니다.",
+          "savePhotosPermission": "PhotoGuard에서 사진을 저장하려면 권한이 필요합니다.",
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": ["photo", "video"]
+        }
+      ]
+    ],
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
